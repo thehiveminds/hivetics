@@ -12,7 +12,9 @@ import 'hosting_provider.dart';
 import 'status_normalizer.dart';
 
 class NetlifyProvider implements HostingProvider {
-  static const _base = 'https://api.netlify.com/api/v1';
+  NetlifyProvider({String? baseUrl})
+      : _base = baseUrl ?? 'https://api.netlify.com/api/v1';
+  final String _base;
   static const _version = '0.1.0';
 
   @override
@@ -76,6 +78,11 @@ class NetlifyProvider implements HostingProvider {
           if (custom != null && custom.isNotEmpty) domains.add(custom);
           final aliases = (m['domain_aliases'] as List?)?.cast<String>() ?? [];
           domains.addAll(aliases);
+          final siteUrl = (m['ssl_url'] ?? m['url']) as String?;
+          final siteHost = siteUrl == null ? null : Uri.tryParse(siteUrl)?.host;
+          if (siteHost != null && siteHost.isNotEmpty && !domains.contains(siteHost)) {
+            domains.add(siteHost);
+          }
 
           Deployment? latestDeploy;
           final pub = m['published_deploy'];

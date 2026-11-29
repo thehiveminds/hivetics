@@ -136,11 +136,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (m) => m.createAll(),
+        onCreate: (m) async {
+          await m.createAll();
+          await _createHostingSnapshots();
+        },
         onUpgrade: (m, from, to) async {
           // The registrar cache is disposable — v1 predates it entirely,
           // and this path has never executed in production, so there is
@@ -150,6 +153,7 @@ class AppDatabase extends _$AppDatabase {
             await m.createTable(registeredDomains);
             await m.createTable(dnsRecordsCache);
           }
+          if (from < 3) await _createHostingSnapshots();
         },
       );
 
@@ -208,12 +212,42 @@ class AppDatabase extends _$AppDatabase {
     siteLinks,
   )..where((t) => t.siteId.equals(siteId) & t.source.equals(source))).go();
 
+  Future<void> _createHostingSnapshots() => customStatement('''
+    CREATE TABLE hosting_snapshots (
+      connection_id TEXT NOT NULL,
+      cache_key TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      fetched_at_us INTEGER NOT NULL,
+      PRIMARY KEY (connection_id, cache_key)
+    )
+  ''');
+
+  Future<String?> hostingSnapshot(String connectionId, String key) async {
+    final row = await customSelect(
+      'SELECT payload FROM hosting_snapshots WHERE connection_id = ? AND cache_key = ?',
+      variables: [Variable.withString(connectionId), Variable.withString(key)],
+    ).getSingleOrNull();
+    return row?.read<String>('payload');
+  }
+
+  Future<void> saveHostingSnapshot(
+    String connectionId, String key, String payload, DateTime requestedAt,
+  ) => customStatement('''
+    INSERT INTO hosting_snapshots (connection_id, cache_key, payload, fetched_at_us)
+    SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM connections_meta WHERE id = ?)
+    ON CONFLICT (connection_id, cache_key) DO UPDATE SET
+      payload = excluded.payload,
+      fetched_at_us = excluded.fetched_at_us
+    WHERE hosting_snapshots.fetched_at_us <= excluded.fetched_at_us
+  ''', [connectionId, key, payload, requestedAt.microsecondsSinceEpoch, connectionId]);
+
   Future<void> purgeConnection(String connectionId) => transaction(() async {
     await deleteConnection(connectionId);
     await deleteProjectsForConnection(connectionId);
     await deleteDeploymentsForConnection(connectionId);
     await deleteRegisteredDomainsForConnection(connectionId);
     await deleteDnsRecordsForConnection(connectionId);
+    await customStatement('DELETE FROM hosting_snapshots WHERE connection_id = ?', [connectionId]);
   });
 
   // ── Registrar cache (§4) ──────────────────────────────────────────────
@@ -223,6 +257,16 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> upsertRegisteredDomain(RegisteredDomainsCompanion entry) =>
       into(registeredDomains).insertOnConflictUpdate(entry);
+
+  Future<void> replaceRegisteredDomainsForConnection(
+    String connectionId,
+    List<RegisteredDomainsCompanion> entries,
+  ) => transaction(() async {
+    await deleteRegisteredDomainsForConnection(connectionId);
+    for (final entry in entries) {
+      await upsertRegisteredDomain(entry);
+    }
+  });
 
   Future<void> deleteRegisteredDomainsForConnection(String connectionId) =>
       (delete(registeredDomains)

@@ -1,8 +1,17 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hivehub/core/network/dns_resolver.dart';
 
 void main() {
+  test('parses a live Cloudflare application/dns-json response', () async {
+    final records = await DnsResolver().resolveLiveRecords('example.com');
+    expect(records.any((record) =>
+        record.name == '@' && record.type == 'A' &&
+        InternetAddress.tryParse(record.content) != null), isTrue);
+  }, skip: Platform.environment['HIVETICS_LIVE_DNS'] != '1');
+
   group('DnsResolver', () {
     test('parses and cleans DNS response answers correctly', () async {
       final dio = Dio();

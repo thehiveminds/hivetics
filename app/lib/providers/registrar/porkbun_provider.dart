@@ -78,13 +78,11 @@ class PorkbunProvider implements RegistrarProvider {
         final res = await dio.get<Map<String, dynamic>>(path);
         final data = res.data;
         if (data == null) {
-          if (allDomains.isNotEmpty) break;
           return const Err(UnknownException('Empty response from Porkbun'));
         }
 
         final status = data['status'] as String?;
         if (status != 'SUCCESS') {
-          if (allDomains.isNotEmpty) break;
           final msg =
               data['message'] as String? ?? 'Failed to list Porkbun domains';
           return Err(UnknownException(msg));

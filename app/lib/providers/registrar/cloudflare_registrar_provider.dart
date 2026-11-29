@@ -62,16 +62,22 @@ class CloudflareRegistrarProvider implements RegistrarProvider {
 
     final dio = _client(credential);
     try {
-      final res = await dio.get<Map<String, dynamic>>(
-        '/accounts/$accountId/registrar/registrations',
-      );
-      _checkCfSuccess(res.data);
+      final domains = <RegisteredDomain>[];
+      final seenCursors = <String>{};
+      String? cursor;
+      do {
+        final res = await dio.get<Map<String, dynamic>>(
+          '/accounts/$accountId/registrar/registrations',
+          queryParameters: cursor == null ? null : {'cursor': cursor},
+        );
+        _checkCfSuccess(res.data);
 
-      final rawList = (res.data?['result'] as List?) ?? [];
-      final domains = rawList.map((raw) {
+        final rawList = (res.data?['result'] as List?) ?? [];
+        domains.addAll(rawList.map((raw) {
         final m = raw as Map<String, dynamic>;
-        final rawDomain = (m['domain'] as String? ?? '').trim();
+        final rawDomain = (m['domain_name'] as String? ?? m['domain'] as String? ?? '').trim();
         final rawStatus = m['status'] as String?;
+        final privacyMode = m['privacy_mode'] as String?;
 
         return RegisteredDomain(
           domain: rawDomain,
@@ -82,10 +88,16 @@ class CloudflareRegistrarProvider implements RegistrarProvider {
           expiresAt: parseIso8601Timestamp(m['expires_at']),
           autoRenew: m['auto_renew'] as bool?,
           locked: m['locked'] as bool?,
-          privacy: m['privacy'] as bool?,
+          privacy: privacyMode == null ? m['privacy'] as bool? : privacyMode != 'off',
           fetchedAt: DateTime.now().toUtc(),
         );
-      }).toList();
+        }));
+        final info = res.data?['result_info'] as Map<String, dynamic>?;
+        cursor = info?['cursor'] as String?;
+        if (cursor != null && cursor.isNotEmpty && !seenCursors.add(cursor)) {
+          return const Err(UnknownException('Repeated Cloudflare pagination cursor'));
+        }
+      } while (cursor != null && cursor.isNotEmpty);
 
       return Ok(domains);
     } on DioException catch (e) {

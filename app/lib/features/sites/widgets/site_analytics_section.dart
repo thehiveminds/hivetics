@@ -64,7 +64,16 @@ class _SiteAnalyticsSectionState extends ConsumerState<SiteAnalyticsSection> {
           ),
         ],
       ),
-      error: (_, __) => const SizedBox.shrink(),
+      error: (error, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildHeader(hh),
+          Padding(
+            padding: const EdgeInsets.all(HHSpacing.screenPadding),
+            child: Text('$error', style: hh.footnote()),
+          ),
+        ],
+      ),
       data: (data) {
         // If data is unavailable, do not show filters or orphaned empty space
         if (data == null) {
@@ -227,9 +236,11 @@ class _SiteAnalyticsSectionState extends ConsumerState<SiteAnalyticsSection> {
               ),
             ],
           ),
+          if (data.totalRequests != null || data.cache != null) ...[
           const SizedBox(height: 8),
           Row(
             children: [
+              if (data.totalRequests != null)
               Expanded(
                 child: _MetricTile(
                   type: AnalyticsMetricType.requests,
@@ -241,7 +252,9 @@ class _SiteAnalyticsSectionState extends ConsumerState<SiteAnalyticsSection> {
                   onTap: () => _setMetric(AnalyticsMetricType.requests),
                 ),
               ),
-              const SizedBox(width: 8),
+              if (data.totalRequests != null && data.cache != null)
+                const SizedBox(width: 8),
+              if (data.cache != null)
               Expanded(
                 child: _MetricTile(
                   type: AnalyticsMetricType.cacheHitRate,
@@ -255,6 +268,7 @@ class _SiteAnalyticsSectionState extends ConsumerState<SiteAnalyticsSection> {
               ),
             ],
           ),
+          ],
 
           const SizedBox(height: HHSpacing.md),
 
@@ -306,13 +320,13 @@ class _SiteAnalyticsSectionState extends ConsumerState<SiteAnalyticsSection> {
             unit: _selectedMetric == AnalyticsMetricType.cacheHitRate ? '%' : '',
           ),
 
-          const SizedBox(height: HHSpacing.lg),
-
-          // Cache Efficiency Breakdown
-          CacheHitBar(
-            cache: data.cache,
-            formattedBandwidth: data.formatBandwidth(),
-          ),
+          if (data.cache case final cache?) ...[
+            const SizedBox(height: HHSpacing.lg),
+            CacheHitBar(
+              cache: cache,
+              formattedBandwidth: data.formatBandwidth(),
+            ),
+          ],
 
           if (!data.isWebAnalyticsEnabled) ...[
             const SizedBox(height: HHSpacing.md),

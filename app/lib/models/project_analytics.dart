@@ -89,13 +89,13 @@ class ProjectAnalytics {
     required this.timeframe,
     required this.totalPageViews,
     required this.totalVisitors,
-    required this.totalRequests,
-    required this.totalBandwidthBytes,
-    required this.cache,
+    this.totalRequests,
+    this.totalBandwidthBytes,
+    this.cache,
     required this.pageViewsTimeseries,
     required this.visitorsTimeseries,
-    required this.requestsTimeseries,
-    required this.cacheHitRateTimeseries,
+    this.requestsTimeseries = const [],
+    this.cacheHitRateTimeseries = const [],
     this.pageViewsDelta,
     this.visitorsDelta,
     this.requestsDelta,
@@ -107,9 +107,9 @@ class ProjectAnalytics {
   final AnalyticsTimeframe timeframe;
   final int totalPageViews;
   final int totalVisitors;
-  final int totalRequests;
-  final int totalBandwidthBytes;
-  final CacheBreakdown cache;
+  final int? totalRequests;
+  final int? totalBandwidthBytes;
+  final CacheBreakdown? cache;
   final List<TimeSeriesPoint> pageViewsTimeseries;
   final List<TimeSeriesPoint> visitorsTimeseries;
   final List<TimeSeriesPoint> requestsTimeseries;
@@ -133,16 +133,16 @@ class ProjectAnalytics {
     }
   }
 
-  double getValueForMetric(AnalyticsMetricType metric) {
+  double? getValueForMetric(AnalyticsMetricType metric) {
     switch (metric) {
       case AnalyticsMetricType.pageViews:
         return totalPageViews.toDouble();
       case AnalyticsMetricType.visitors:
         return totalVisitors.toDouble();
       case AnalyticsMetricType.requests:
-        return totalRequests.toDouble();
+        return totalRequests?.toDouble();
       case AnalyticsMetricType.cacheHitRate:
-        return cache.hitRate;
+        return cache?.hitRate;
     }
   }
 
@@ -166,18 +166,20 @@ class ProjectAnalytics {
       case AnalyticsMetricType.visitors:
         return _formatCompactNumber(totalVisitors);
       case AnalyticsMetricType.requests:
-        return _formatCompactNumber(totalRequests);
+        return totalRequests == null ? '—' : _formatCompactNumber(totalRequests!);
       case AnalyticsMetricType.cacheHitRate:
-        return '${cache.hitRate.toStringAsFixed(1)}%';
+        return cache == null ? '—' : '${cache!.hitRate.toStringAsFixed(1)}%';
     }
   }
 
   String formatBandwidth() {
-    if (totalBandwidthBytes <= 0) return '0 B';
+    final bytes = totalBandwidthBytes;
+    if (bytes == null) return '—';
+    if (bytes <= 0) return '0 B';
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    int digitGroups = (math.log(totalBandwidthBytes) / math.log(1024)).floor();
+    int digitGroups = (math.log(bytes) / math.log(1024)).floor();
     digitGroups = digitGroups.clamp(0, units.length - 1);
-    final count = totalBandwidthBytes / math.pow(1024, digitGroups);
+    final count = bytes / math.pow(1024, digitGroups);
     return '${count.toStringAsFixed(count >= 10 ? 1 : 2)} ${units[digitGroups]}';
   }
 

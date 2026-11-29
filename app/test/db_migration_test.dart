@@ -98,6 +98,25 @@ class V1Database extends _$V1Database {
 }
 
 void main() {
+  test('registrar refresh replaces only that connection cache', () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    RegisteredDomainsCompanion domain(String name, String connection) =>
+        RegisteredDomainsCompanion.insert(
+          domain: name,
+          connectionId: connection,
+          registrarId: 'porkbun',
+          nameServers: '[]',
+          fetchedAt: DateTime.utc(2026),
+        );
+    await db.upsertRegisteredDomain(domain('old.example', 'one'));
+    await db.upsertRegisteredDomain(domain('other.example', 'two'));
+    await db.replaceRegisteredDomainsForConnection('one', [domain('new.example', 'one')]);
+    expect((await db.allRegisteredDomains()).map((row) => row.domain),
+        unorderedEquals(['new.example', 'other.example']));
+    await db.replaceRegisteredDomainsForConnection('one', []);
+    expect((await db.allRegisteredDomains()).map((row) => row.domain), ['other.example']);
+  });
   test('migration v1 -> v2 adds kind column and registrar cache tables', () async {
     final dir = await Directory.systemTemp.createTemp('hivehub_migration_test');
     final file = File(p.join(dir.path, 'v1.db'));
@@ -114,12 +133,10 @@ void main() {
         );
     await v1.close();
 
-    // 2. Open the SAME file with the current (v2) schema — this is the
-    // untested path: drift sees user_version=1 < schemaVersion=2 and must
-    // run onUpgrade rather than onCreate.
-    final v2 = AppDatabase.forTesting(NativeDatabase(file));
+    // Reopen the same file to exercise onUpgrade.
+    final current = AppDatabase.forTesting(NativeDatabase(file));
 
-    final rows = await v2.allConnections();
+    final rows = await current.allConnections();
     expect(rows, hasLength(1));
     expect(rows.single.id, 'conn-1');
     // Existing rows get the default with no backfill needed.
@@ -127,9 +144,11 @@ void main() {
 
     // The new tables exist and are queryable — would throw "no such table"
     // if onUpgrade had not created them.
-    expect(await v2.allRegisteredDomains(), isEmpty);
-    expect(await v2.dnsRecordsForDomain('conn-1', 'example.com'), isEmpty);
+    expect(await current.allRegisteredDomains(), isEmpty);
+    expect(await current.dnsRecordsForDomain('conn-1', 'example.com'), isEmpty);
+    await current.saveHostingSnapshot('conn-1', 'projects', '[]', DateTime.now());
+    expect(await current.hostingSnapshot('conn-1', 'projects'), '[]');
 
-    await v2.close();
+    await current.close();
   });
 }

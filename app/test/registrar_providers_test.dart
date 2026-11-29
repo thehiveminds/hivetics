@@ -1,4 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hivehub/models/connection.dart';
+import 'package:hivehub/models/credential.dart';
+import 'package:hivehub/models/service_ref.dart';
+import 'package:hivehub/providers/registrar/cloudflare_registrar_provider.dart';
+import 'package:hivehub/providers/registrar/godaddy_provider.dart';
 import 'package:hivehub/models/registered_domain.dart';
 import 'package:hivehub/models/registrar_id.dart';
 import 'package:hivehub/providers/provider_registry.dart';
@@ -10,6 +18,55 @@ import 'package:hivehub/providers/registrar/registrar_status_normalizer.dart';
 import 'package:hivehub/providers/registrar/spaceship_provider.dart';
 
 void main() {
+  test('GoDaddy sends PATs as Bearer and classic key pairs as sso-key', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final headers = <String?>[];
+    server.listen((request) async {
+      headers.add(request.headers.value(HttpHeaders.authorizationHeader));
+      request.response.headers.contentType = ContentType.json;
+      request.response.write('[]');
+      await request.response.close();
+    });
+    final provider = GoDaddyProvider(baseUrl: 'http://127.0.0.1:${server.port}');
+    expect((await provider.validate(const BearerCredential(token: 'pat'))).isOk, isTrue);
+    expect((await provider.validate(const KeyPairCredential(apiKey: 'key', secretKey: 'secret'))).isOk, isTrue);
+    expect(headers, ['Bearer pat', 'sso-key key:secret']);
+  });
+  test('Cloudflare maps current registration status values', () {
+    expect(normalizeCloudflareRegistrarStatus('registration_pending'), DomainStatus.pending);
+    expect(normalizeCloudflareRegistrarStatus('transfer_pending'), DomainStatus.pending);
+    expect(normalizeCloudflareRegistrarStatus('pending_delete'), DomainStatus.pending);
+    expect(normalizeCloudflareRegistrarStatus('redemption_period'), DomainStatus.expired);
+  });
+  test('Cloudflare registrations use documented fields and follow cursors', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      final second = request.uri.queryParameters['cursor'] == 'next';
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode({
+        'success': true,
+        'result': [{
+          'domain_name': second ? 'two.example' : 'one.example',
+          'status': 'active', 'privacy_mode': second ? 'off' : 'redaction',
+          'expires_at': '2027-01-01T00:00:00Z',
+        }],
+        'result_info': {'cursor': second ? '' : 'next'},
+      }));
+      await request.response.close();
+    });
+    final provider = CloudflareRegistrarProvider(baseUrl: 'http://127.0.0.1:${server.port}');
+    final result = await provider.listDomains(
+      const Connection(id: 'c', displayName: 'Cloudflare', accountId: 'account',
+          service: RegistrarRef(RegistrarId.cloudflareregistrar)),
+      const BearerCredential(token: 'test'),
+    );
+    expect(result.isOk, isTrue);
+    final domains = result.valueOrThrow;
+    expect(domains.map((d) => d.domain), ['one.example', 'two.example']);
+    expect(domains.map((d) => d.privacy), [true, false]);
+  });
   group('Registrar Status Normalizers & Date Parsing', () {
     test('normalizeSpaceshipStatus maps correctly', () {
       expect(normalizeSpaceshipStatus('active'), DomainStatus.active);

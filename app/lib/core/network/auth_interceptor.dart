@@ -48,21 +48,30 @@ class AuthInterceptor extends Interceptor {
 }
 
 class RedactingLogInterceptor extends Interceptor {
+  Uri _safeUri(Uri uri) {
+    final query = <String, List<String>>{};
+    uri.queryParametersAll.forEach((key, values) {
+      query[key] = _isSecret(key) ? ['[REDACTED]'] : values;
+    });
+    return uri.replace(queryParameters: query.isEmpty ? null : query);
+  }
+
+  bool _isSecret(String key) {
+    final name = key.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
+    return name == 'key' || name.contains('apikey') ||
+        name.contains('secret') || name.contains('token') ||
+        name == 'authorization';
+  }
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     assert(() {
       final headers = Map<String, dynamic>.from(options.headers);
-      if (options.extra['_redactedAuth'] == true) {
-        for (final key in const [
-          'Authorization',
-          'X-API-Key',
-          'X-Secret-API-Key',
-        ]) {
-          if (headers.containsKey(key)) headers[key] = '[REDACTED]';
-        }
+      for (final key in headers.keys.toList()) {
+        if (_isSecret(key)) headers[key] = '[REDACTED]';
       }
       // ignore: avoid_print
-      print('→ ${options.method} ${options.uri}  headers: $headers');
+      print('→ ${options.method} ${_safeUri(options.uri)}  headers: $headers');
       return true;
     }());
     handler.next(options);
@@ -72,7 +81,7 @@ class RedactingLogInterceptor extends Interceptor {
   void onResponse(Response response, ResponseInterceptorHandler handler) {
     assert(() {
       // ignore: avoid_print
-      print('← ${response.statusCode} ${response.requestOptions.uri}');
+      print('← ${response.statusCode} ${_safeUri(response.requestOptions.uri)}');
       return true;
     }());
     handler.next(response);
@@ -82,7 +91,7 @@ class RedactingLogInterceptor extends Interceptor {
   void onError(DioException err, ErrorInterceptorHandler handler) {
     assert(() {
       // ignore: avoid_print
-      print('✗ ${err.response?.statusCode} ${err.requestOptions.uri}: ${err.message}');
+      print('✗ ${err.response?.statusCode} ${_safeUri(err.requestOptions.uri)}: ${err.type}');
       return true;
     }());
     handler.next(err);

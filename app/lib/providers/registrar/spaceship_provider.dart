@@ -79,7 +79,7 @@ class SpaceshipProvider implements RegistrarProvider {
           queryParameters: {'take': take, 'skip': skip},
         );
         final data = res.data;
-        if (data == null) break;
+        if (data == null) return const Err(UnknownException('Empty response from Spaceship'));
 
         final items = (data['items'] as List?) ?? (data['domains'] as List?) ?? [];
         final total = (data['total'] as num?)?.toInt() ?? 0;

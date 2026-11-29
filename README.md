@@ -48,7 +48,7 @@
 
 ### Prerequisites
 
-- [Flutter SDK](https://docs.flutter.dev/get-started/install) (3.24+ recommended)
+- [Flutter SDK](https://docs.flutter.dev/get-started/install) 3.50.0
 - Android Studio + Android SDK (Android is the only platform target today — there is no `ios/` directory yet)
 
 ### Installation
@@ -64,17 +64,12 @@
    flutter pub get
    ```
 
-3. **Generate code (Drift & build runner)**:
-   ```bash
-   dart run build_runner build --delete-conflicting-outputs
-   ```
-
-4. **Run tests**:
+3. **Run tests**:
    ```bash
    flutter test
    ```
 
-5. **Launch the application**:
+4. **Launch the application**:
    ```bash
    flutter run
    ```
@@ -88,6 +83,15 @@ Hivetics is designed from the ground up to keep your infrastructure credentials 
 - **Encrypted credentials**: Keys are saved to the Android Keystore via `flutter_secure_storage` (`encryptedSharedPreferences`).
 - **Cleartext traffic disabled**: Enforced `usesCleartextTraffic=false` in the Android manifest.
 - **Redacted logs**: `Authorization` headers are replaced with `[REDACTED]` in debug logging, which is itself stripped from release builds.
+- **Privacy policy**: The app bundles the policy under Settings → Privacy Policy. [Policy text](app/assets/privacy-policy.txt)
+
+## Provider testing
+
+Enable `HIVETICS_LIVE_DNS=1` to include a real Cloudflare DNS-over-HTTPS request in Flutter tests. The standard suite uses documented response fixtures for account APIs.
+
+For Android Google consent, register `in.thehiveminds.hivehub` and the build signing certificate's SHA-1 as an Android OAuth client in the owning Google Cloud project. Enable Search Console and the Analytics Data API, and configure the consent screen and test users. [Android authorization setup](https://developer.android.com/identity/authorization)
+
+Place release signing settings in `app/android/key.properties`. The file takes `storeFile` (relative to `app/android`), `storePassword`, `keyAlias`, and `keyPassword`. Release builds use the configured JKS key. Debug builds use Android's debug key.
 
 ---
 

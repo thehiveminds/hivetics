@@ -86,7 +86,7 @@ class NameComProvider implements RegistrarProvider {
           queryParameters: {'perPage': perPage, 'page': page},
         );
         final data = res.data;
-        if (data == null) break;
+        if (data == null) return const Err(UnknownException('Empty response from Name.com'));
 
         final domainsList = (data['domains'] as List?) ?? [];
         for (final raw in domainsList) {

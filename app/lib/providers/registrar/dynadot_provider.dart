@@ -96,7 +96,7 @@ class DynadotProvider implements RegistrarProvider {
           },
         );
         final data = res.data;
-        if (data == null) break;
+        if (data == null) return const Err(UnknownException('Empty response from Dynadot'));
 
         final resp = data['ListDomainInfoResponse'] as Map<String, dynamic>? ?? data;
         final status = resp['Status']?.toString().toLowerCase();

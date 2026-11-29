@@ -31,11 +31,6 @@ class GoDaddyProvider implements RegistrarProvider {
     if (credential is KeyPairCredential) {
       headers['Authorization'] =
           'sso-key ${credential.apiKey.trim()}:${credential.secretKey.trim()}';
-    } else if (credential is BearerCredential) {
-      final t = credential.token.trim();
-      if (!t.startsWith('sso-key ') && !t.startsWith('Bearer ')) {
-        headers['Authorization'] = 'sso-key $t';
-      }
     }
     return buildClient(
       baseUrl: _baseUrl,

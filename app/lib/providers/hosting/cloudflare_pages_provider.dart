@@ -13,7 +13,9 @@ import 'hosting_provider.dart';
 import 'status_normalizer.dart';
 
 class CloudflarePagesProvider implements HostingProvider {
-  static const _base = 'https://api.cloudflare.com/client/v4';
+  CloudflarePagesProvider({String? baseUrl})
+      : _base = baseUrl ?? 'https://api.cloudflare.com/client/v4';
+  final String _base;
 
   @override
   ProviderId get id => ProviderId.cloudflarepages;
@@ -97,11 +99,21 @@ class CloudflarePagesProvider implements HostingProvider {
     }
     final dio = _client(token);
     try {
-      final res = await dio.get<Map<String, dynamic>>(
-        '/accounts/${c.accountId}/pages/projects',
-      );
-      _checkCfSuccess(res.data);
-      final rawList = (res.data!['result'] as List?) ?? [];
+      final rawList = <dynamic>[];
+      var page = 1;
+      while (true) {
+        final res = await dio.get<Map<String, dynamic>>(
+          '/accounts/${c.accountId}/pages/projects',
+          queryParameters: {'page': page, 'per_page': 100},
+        );
+        _checkCfSuccess(res.data);
+        final batch = (res.data!['result'] as List?) ?? [];
+        rawList.addAll(batch);
+        final info = res.data!['result_info'] as Map<String, dynamic>?;
+        final totalPages = (info?['total_pages'] as num?)?.toInt();
+        if (totalPages == null || page >= totalPages || batch.isEmpty) break;
+        page++;
+      }
 
       final projects = rawList.map((raw) {
         final m = raw as Map<String, dynamic>;
@@ -113,6 +125,8 @@ class CloudflarePagesProvider implements HostingProvider {
         }
 
         final name = m['name'] as String? ?? '';
+        final source = m['source'] as Map<String, dynamic>?;
+        final sourceConfig = source?['config'] as Map<String, dynamic>?;
         // The Pages API addresses projects by NAME, not by the UUID in `id`
         // (/accounts/{account_id}/pages/projects/{project_name}/deployments).
         // Names are unique per account, so the name is the usable identifier.
@@ -130,7 +144,7 @@ class CloudflarePagesProvider implements HostingProvider {
           providerId: ProviderId.cloudflarepages,
           name: name,
           framework: null, // CF Pages does not expose a framework field
-          productionBranch: m['production_branch'] as String?,
+          productionBranch: (m['production_branch'] ?? sourceConfig?['production_branch']) as String?,
           domains: domains,
           latestDeployment: latestDeploy,
           updatedAt: parseIso8601Timestamp(m['created_on']),

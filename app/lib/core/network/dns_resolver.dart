@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import '../../models/dns_record.dart';
 
@@ -24,7 +26,7 @@ class DnsResolver {
 
     Future<void> queryType(String qname, String type) async {
       try {
-        final res = await _dio.get<Map<String, dynamic>>(
+        final res = await _dio.get<dynamic>(
           'https://cloudflare-dns.com/dns-query',
           queryParameters: {
             'name': qname,
@@ -32,8 +34,9 @@ class DnsResolver {
           },
         );
 
-        final data = res.data;
-        if (data == null) return;
+        // Cloudflare serves application/dns-json, which Dio leaves as a string.
+        final data = res.data is String ? jsonDecode(res.data as String) : res.data;
+        if (data is! Map || data['Status'] != 0) return;
 
         final answers = data['Answer'] as List?;
         if (answers == null || answers.isEmpty) return;

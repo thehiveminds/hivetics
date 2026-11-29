@@ -38,10 +38,11 @@ DomainStatus normalizeCloudflareRegistrarStatus(String? raw) {
 
   return switch (lower) {
     'active' => DomainStatus.active,
-    'expired' => DomainStatus.expired,
+    'expired' || 'redemption_period' => DomainStatus.expired,
     'cancelled' || 'canceled' => DomainStatus.cancelled,
     'suspended' => DomainStatus.suspended,
-    'pending_transfer' || 'pending' => DomainStatus.pending,
+    'pending_transfer' || 'pending' || 'registration_pending' ||
+    'transfer_pending' || 'pending_delete' => DomainStatus.pending,
     _ => DomainStatus.unknown,
   };
 }

@@ -1,0 +1,119 @@
+name: Android ARM64 build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.50.0"
+  GRADLE_OPTS: -Dorg.gradle.project.kotlin.incremental=false -Dorg.gradle.caching=true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Read release version from pubspec.yaml
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(awk '/^version:/ { split($2, parts, "+"); print parts[1]; exit }' pubspec.yaml)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo 'Invalid or missing version in app/pubspec.yaml.' >&2
+            exit 1
+          fi
+          printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Configure Android release signing
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${STORE_PASSWORD:?Missing ANDROID_STORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
+          : "${KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD}"
+
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/hivetics-release.jks
+          printf 'storeFile=hivetics-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
+
+      - name: Build ARM64 release APK
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - name: Verify release APK signature
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [[ -z "$apksigner" ]]; then
+            echo 'Android SDK Build Tools apksigner was not found.' >&2
+            exit 1
+          fi
+
+          expected_sha256="$(keytool -exportcert -keystore android/hivetics-release.jks \
+            -storetype JKS -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" \
+            | sha256sum | cut -d ' ' -f 1)"
+          report="$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-arm64-v8a-release.apk)"
+          if ! grep -Fxq "Signer #1 certificate SHA-256 digest: $expected_sha256" <<< "$report"; then
+            echo 'The APK signer does not match the configured release certificate.' >&2
+            exit 1
+          fi
+
+      - name: Remove signing files
+        if: always()
+        run: rm -f -- android/hivetics-release.jks android/key.properties
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hivetics-arm64-v8a
+          path: app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Hivetics ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          files: app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          fail_on_unmatched_files: true
+          overwrite_files: false

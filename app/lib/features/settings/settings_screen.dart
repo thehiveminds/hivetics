@@ -2,12 +2,17 @@
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/connection.dart';
 import '../../models/deploy_status.dart';
 import '../../models/service_ref.dart';
+import '../../core/network/api_exception.dart';
+import '../../core/storage/secure_store.dart';
+import '../../providers/analytics/traffic_analytics_provider.dart';
+import '../../providers/provider_registry.dart';
 import '../../shared/theme.dart';
 import '../../state/connections_notifier.dart';
 import '../../state/domains_notifier.dart';
@@ -18,6 +23,7 @@ import '../../widgets/app_list_row.dart';
 import '../../widgets/app_status_pill.dart';
 import '../../widgets/provider_badge.dart';
 import '../connect/add_connection_sheet.dart';
+import '../analytics/gsc_performance_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -168,9 +174,8 @@ class SettingsScreen extends ConsumerWidget {
                     title: 'Privacy Policy',
                     leadingIcon: LucideIcons.shield,
                     showChevron: true,
-                    onTap: () => launchUrl(
-                      Uri.parse('https://thehiveminds.in/hive-hub/privacy'),
-                      mode: LaunchMode.externalApplication,
+                    onTap: () => Navigator.of(context).push(
+                      CupertinoPageRoute<void>(builder: (_) => const _PrivacyPolicy()),
                     ),
                   ),
                   AppListRow(
@@ -246,6 +251,14 @@ class _ConnectionRow extends StatelessWidget {
         title: Text(connection.displayName),
         message: Text(connection.service.displayName),
         actions: [
+          if (connection.service is AnalyticsRef)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(context);
+                _openAnalytics(context);
+              },
+              child: const Text('View report'),
+            ),
           CupertinoActionSheetAction(
             isDestructiveAction: true,
             onPressed: () {
@@ -264,6 +277,109 @@ class _ConnectionRow extends StatelessWidget {
       ),
     );
   }
+
+  void _openAnalytics(BuildContext context) {
+    final service = connection.service as AnalyticsRef;
+    if (service.analytics == AnalyticsProviderId.gsc) {
+      Navigator.of(context).push(CupertinoPageRoute<void>(
+        builder: (_) => GscPerformanceScreen(connectionId: connection.id),
+      ));
+      return;
+    }
+    final provider = analyticsProviderFor(service.analytics) as TrafficAnalyticsProvider;
+    Navigator.of(context).push(CupertinoPageRoute<void>(
+      builder: (_) => _TrafficReport(connection: connection, provider: provider),
+    ));
+  }
+}
+
+class _PrivacyPolicy extends StatelessWidget {
+  const _PrivacyPolicy();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: CustomScrollView(
+      slivers: [
+        const AppNavBar(title: 'Privacy Policy'),
+        SliverPadding(
+          padding: const EdgeInsets.all(HHSpacing.screenPadding),
+          sliver: SliverToBoxAdapter(
+            child: FutureBuilder<String>(
+              future: rootBundle.loadString('assets/privacy-policy.txt'),
+              builder: (context, snapshot) => snapshot.hasData
+                  ? SelectableText(snapshot.data!)
+                  : snapshot.hasError
+                      ? const Text('Could not load the privacy policy')
+                      : const Center(child: CupertinoActivityIndicator()),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _TrafficReport extends StatefulWidget {
+  const _TrafficReport({required this.connection, required this.provider});
+
+  final Connection connection;
+  final TrafficAnalyticsProvider provider;
+
+  @override
+  State<_TrafficReport> createState() => _TrafficReportState();
+}
+
+class _TrafficReportState extends State<_TrafficReport> {
+  late Future<TrafficSummary> _report = _fetch();
+
+  Future<TrafficSummary> _fetch() async {
+    final credential = await SecureStore.instance.loadCredential(widget.connection.id);
+    if (credential == null) {
+      throw const UnauthorizedException('Reconnect this provider');
+    }
+    final result = await widget.provider.getSummary(credential, widget.connection.accountId);
+    return result.valueOrThrow;
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: CustomScrollView(
+      slivers: [
+        AppNavBar(title: widget.connection.displayName),
+        SliverToBoxAdapter(
+          child: FutureBuilder<TrafficSummary>(
+            future: _report,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CupertinoActivityIndicator());
+              }
+              if (snapshot.hasError) {
+                final error = snapshot.error;
+                return Column(
+                  children: [
+                    Text(error is ApiException ? error.message : 'Could not load report'),
+                    CupertinoButton(
+                      onPressed: () => setState(() => _report = _fetch()),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                );
+              }
+              final report = snapshot.data!;
+              return AppGroupedSection(
+                header: report.period,
+                children: [
+                  if (report.metrics.isEmpty) const AppListRow(title: 'No traffic data'),
+                  for (final entry in report.metrics.entries)
+                    AppListRow(title: entry.key, subtitle: entry.value.toString()),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _ThemePicker extends StatelessWidget {

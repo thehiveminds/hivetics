@@ -13,6 +13,7 @@ Dio buildClient({
   required Credential credential,
   required ProviderRateLimit rateLimit,
   Map<String, String> extraHeaders = const {},
+  bool retry = true,
 }) {
   final dio = Dio(
     BaseOptions(
@@ -27,7 +28,7 @@ Dio buildClient({
     RateLimitInterceptor(policy: rateLimit),
     AuthInterceptor(credential: credential),
     RedactingLogInterceptor(),
-    RetryInterceptor(),
+    if (retry) RetryInterceptor(),
   ]);
 
   return dio;

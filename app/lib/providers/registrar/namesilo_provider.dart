@@ -98,7 +98,7 @@ class NameSiloProvider implements RegistrarProvider {
           },
         );
         final data = res.data;
-        if (data == null) break;
+        if (data == null) return const Err(UnknownException('Empty response from NameSilo'));
 
         final reply = data['reply'] as Map<String, dynamic>?;
         final code = reply?['code']?.toString();

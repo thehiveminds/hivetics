@@ -11,6 +11,7 @@ import '../../models/registrar_id.dart';
 import '../../models/service_ref.dart';
 import '../../providers/hosting/hosting_provider.dart';
 import '../../providers/provider_registry.dart';
+import '../../providers/analytics/traffic_analytics_provider.dart';
 import '../../shared/haptics.dart';
 import '../../shared/theme.dart';
 import '../../shared/window_security.dart';
@@ -230,6 +231,7 @@ class _AddConnectionSheetState extends ConsumerState<AddConnectionSheet> {
           onPasteToken: _pasteToken,
           onPasteSecret: _pasteSecret,
           onSubmit: _validate,
+          onGoogleAuthorize: _authorizeGoogle,
           hh: hh,
         ),
       _Step.validating => _ValidatingState(hh: hh),
@@ -307,8 +309,26 @@ class _AddConnectionSheetState extends ConsumerState<AddConnectionSheet> {
     }
   }
 
-  Future<void> _validate() async {
-    _token = _tokenController.text.trim();
+  Future<void> _authorizeGoogle() async {
+    final provider = _analyticsProvider;
+    if (provider != AnalyticsProviderId.gsc && provider != AnalyticsProviderId.ga4) return;
+    try {
+      final token = await const MethodChannel('in.thehiveminds.hivehub/google')
+          .invokeMethod<String>('authorize', {'provider': provider!.name});
+      if (mounted && token != null && provider == _analyticsProvider) {
+        await _validate(googleToken: token);
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(() => _errorMessage = error.message ?? 'Google authorization failed');
+      }
+    } on MissingPluginException {
+      if (mounted) setState(() => _errorMessage = 'Google authorization requires Android');
+    }
+  }
+
+  Future<void> _validate({String? googleToken}) async {
+    _token = googleToken ?? _tokenController.text.trim();
     _secretKey = _secretController.text.trim();
 
     if (_category == _Category.hosting) {
@@ -364,8 +384,10 @@ class _AddConnectionSheetState extends ConsumerState<AddConnectionSheet> {
           .addAnalyticsConnection(
             providerId: _analyticsProvider!,
             credential: cred,
+            selectedAccountId: _secretKey.isEmpty ? null : _secretKey,
           );
 
+      if (!mounted) return;
       result.when(
         ok: (conn) {
           _createdConnectionId = conn.id;
@@ -949,6 +971,7 @@ class _CredentialsEntry extends StatelessWidget {
     required this.onPasteToken,
     required this.onPasteSecret,
     required this.onSubmit,
+    required this.onGoogleAuthorize,
     required this.hh,
   });
 
@@ -965,7 +988,15 @@ class _CredentialsEntry extends StatelessWidget {
   final VoidCallback onPasteToken;
   final VoidCallback onPasteSecret;
   final VoidCallback onSubmit;
+  final VoidCallback onGoogleAuthorize;
   final HHTokens hh;
+
+  String? get _analyticsTargetLabel {
+    final id = analyticsProvider;
+    if (id == null) return null;
+    final provider = analyticsProviderFor(id);
+    return provider is TrafficAnalyticsProvider ? provider.targetLabel : null;
+  }
 
   bool get needsKeyPair =>
       registrarProvider == RegistrarId.porkbun ||
@@ -1075,7 +1106,7 @@ class _CredentialsEntry extends StatelessWidget {
         ),
         const SizedBox(height: HHSpacing.sm),
         Text(
-          'Hivetics encrypts and stores credentials locally using Android Keystore. They never leave your device.',
+          'Hivetics encrypts credentials on your device and sends them directly to the selected provider.',
           style: hh.footnote().copyWith(color: hh.textSecondary),
         ),
         const SizedBox(height: HHSpacing.lg),
@@ -1122,6 +1153,14 @@ class _CredentialsEntry extends StatelessWidget {
           ),
         ),
 
+        if (_analyticsTargetLabel case final label?) ...[
+          const SizedBox(height: HHSpacing.md),
+          TextField(
+            controller: secretController,
+            autocorrect: false,
+            decoration: InputDecoration(labelText: label),
+          ),
+        ],
         // Second Field (Secret Key / Token for KeyPair providers)
         if (needsKeyPair) ...[
           const SizedBox(height: HHSpacing.md),
@@ -1267,6 +1306,11 @@ class _CredentialsEntry extends StatelessWidget {
         ),
 
         const SizedBox(height: HHSpacing.xl),
+        if (analyticsProvider == AnalyticsProviderId.gsc ||
+            analyticsProvider == AnalyticsProviderId.ga4) ...[
+          PrimaryButton(label: 'Authorize with Google', onTap: onGoogleAuthorize),
+          const SizedBox(height: HHSpacing.sm),
+        ],
 
         PrimaryButton(label: 'Connect', onTap: onSubmit),
         const SizedBox(height: HHSpacing.xxxl),
@@ -1289,15 +1333,15 @@ class _CredentialsEntry extends StatelessWidget {
     if (analyticsProvider != null) {
       return switch (analyticsProvider!) {
         AnalyticsProviderId.gsc =>
-          '1. Go to Google Cloud Console → APIs & Services → Credentials\n2. Create an OAuth 2.0 Client or API Key with Google Search Console API enabled\n3. Or paste an OAuth access token with scope: searchconsole.readonly\n\nFor offline demo mode, enter any demo key.',
+          'Use a Google OAuth access token with the webmasters.readonly scope. Sitemap changes require the webmasters scope.',
         AnalyticsProviderId.ga4 =>
-          '1. Go to Google Cloud Console → Google Analytics Data API\n2. Create credentials with analytics.readonly scope\n3. Paste the access token or API key',
+          'Enter your numeric GA4 property ID and an OAuth access token with the analytics.readonly scope.',
         AnalyticsProviderId.clarity =>
-          '1. Go to clarity.microsoft.com → Settings → API Tokens\n2. Create a Project API token\n3. Paste the token here',
+          'In Clarity, open project Settings → Data Export and generate an API token.',
         AnalyticsProviderId.plausible =>
           '1. Go to plausible.io/settings → API Keys\n2. Click "New Key" with stats read access\n3. Paste the API key here',
         AnalyticsProviderId.umami =>
-          '1. Go to Umami Settings → Profile / API Keys\n2. Create a new API key with websites read access\n3. Paste the token here',
+          'Enter your Umami Cloud API key and the website UUID from the website settings.',
       };
     }
 

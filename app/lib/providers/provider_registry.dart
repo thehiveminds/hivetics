@@ -18,7 +18,7 @@ import 'registrar/dynadot_provider.dart';
 import '../models/service_ref.dart';
 import 'analytics/analytics_provider.dart';
 import 'analytics/gsc_provider.dart';
-import 'analytics/generic_analytics_provider.dart';
+import 'analytics/traffic_analytics_provider.dart';
 
 final _hostingRegistry = <ProviderId, HostingProvider>{
   ProviderId.vercel: VercelProvider(),
@@ -55,10 +55,10 @@ List<RegistrarProvider> get allRegistrarProviders => _registrarRegistry.values.t
 
 final _analyticsRegistry = <AnalyticsProviderId, AnalyticsProvider>{
   AnalyticsProviderId.gsc: GscProvider(),
-  AnalyticsProviderId.ga4: const GenericAnalyticsProvider(AnalyticsProviderId.ga4),
-  AnalyticsProviderId.clarity: const GenericAnalyticsProvider(AnalyticsProviderId.clarity),
-  AnalyticsProviderId.plausible: const GenericAnalyticsProvider(AnalyticsProviderId.plausible),
-  AnalyticsProviderId.umami: const GenericAnalyticsProvider(AnalyticsProviderId.umami),
+  AnalyticsProviderId.ga4: const TrafficAnalyticsProvider(AnalyticsProviderId.ga4),
+  AnalyticsProviderId.clarity: const TrafficAnalyticsProvider(AnalyticsProviderId.clarity),
+  AnalyticsProviderId.plausible: const TrafficAnalyticsProvider(AnalyticsProviderId.plausible),
+  AnalyticsProviderId.umami: const TrafficAnalyticsProvider(AnalyticsProviderId.umami),
 };
 
 AnalyticsProvider analyticsProviderFor(AnalyticsProviderId id) {

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hivehub/models/credential.dart';
 import 'package:hivehub/models/gsc_models.dart';
@@ -6,6 +8,18 @@ import 'package:hivehub/providers/analytics/gsc_provider.dart';
 import 'package:hivehub/providers/provider_registry.dart';
 
 void main() {
+  test('matches only verified Search Console properties for the actual host', () {
+    const prefix = GscSite(siteUrl: 'https://www.example.com/', permissionLevel: 'siteOwner');
+    const domain = GscSite(siteUrl: 'sc-domain:example.com', permissionLevel: 'siteFullUser');
+    const unrelated = GscSite(siteUrl: 'https://example.org/', permissionLevel: 'siteOwner');
+    const unverified = GscSite(siteUrl: 'sc-domain:www.example.com', permissionLevel: 'siteUnverifiedUser');
+    const subpath = GscSite(siteUrl: 'https://www.example.com/blog/', permissionLevel: 'siteOwner');
+    expect(matchGscProperty([unrelated, unverified, prefix], ['www.example.com']), prefix);
+    expect(matchGscProperty([domain, prefix, unverified], ['www.example.com']), domain);
+    expect(matchGscProperty([domain], ['anotherexample.com']), isNull);
+    expect(matchGscProperty([subpath], ['www.example.com']), isNull);
+  });
+
   group('Google Search Console Models', () {
     test('GscSite deserializes correctly', () {
       final json = {
@@ -160,42 +174,26 @@ void main() {
   });
 
   group('Analytics Provider Registry & GscProvider', () {
+    test('API failures never return fabricated Search Console results', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        request.response.statusCode = HttpStatus.unauthorized;
+        await request.response.close();
+      });
+      final base = 'http://127.0.0.1:${server.port}';
+      final provider = GscProvider(baseUrl: base, inspectBaseUrl: base);
+      const credential = BearerCredential(token: 'demo-invalid');
+      expect((await provider.validate(credential)).isOk, isFalse);
+      expect((await provider.queryPerformance(credential, 'sc-domain:example.com')).isOk, isFalse);
+      expect((await provider.listSitemaps(credential, 'sc-domain:example.com')).isOk, isFalse);
+      expect((await provider.inspectUrl(credential, 'https://example.com/', 'sc-domain:example.com')).isOk, isFalse);
+    });
     test('Registry resolves GscProvider for gsc provider id', () {
       final provider = analyticsProviderFor(AnalyticsProviderId.gsc);
       expect(provider, isA<GscProvider>());
       expect(provider.id, equals(AnalyticsProviderId.gsc));
       expect(allAnalyticsProviders.length, equals(5));
-    });
-
-    test('GscProvider validates demo token without network', () async {
-      final provider = GscProvider();
-      final res = await provider.validate(
-        const BearerCredential(token: 'demo-gsc-token-12345'),
-      );
-      expect(res.isOk, isTrue);
-      res.when(
-        ok: (acc) {
-          expect(acc.displayName, contains('Search Console'));
-        },
-        err: (e) => fail('Validation should succeed for demo token'),
-      );
-    });
-
-    test('GscProvider generates deterministic offline performance report', () async {
-      final provider = GscProvider();
-      final report = provider.generateSampleReport(
-        siteUrl: 'sc-domain:thehiveminds.in',
-        startDate: DateTime(2026, 1, 1),
-        endDate: DateTime(2026, 1, 28),
-        searchType: GscSearchType.web,
-        aggregationType: GscAggregationType.auto,
-      );
-
-      expect(report.siteUrl, equals('sc-domain:thehiveminds.in'));
-      expect(report.rows.isNotEmpty, isTrue);
-      expect(report.totalClicks, greaterThan(0));
-      expect(report.totalImpressions, greaterThan(report.totalClicks));
-      expect(report.averagePosition, inInclusiveRange(1.0, 50.0));
     });
 
     test('AnalyticsRef identity and kind', () {

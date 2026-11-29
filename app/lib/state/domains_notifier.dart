@@ -13,6 +13,7 @@ import '../models/service_ref.dart';
 import '../providers/provider_registry.dart';
 import '../providers/registrar/registrar_status_normalizer.dart';
 import 'connections_notifier.dart';
+import 'sites_notifier.dart';
 
 /// Per-connection fetch result for registrars.
 class ConnectionDomainsResult {
@@ -93,7 +94,10 @@ class DomainsNotifier extends AsyncNotifier<DomainsState> {
 
       if (initialResults.any((r) => r.domains.isNotEmpty)) {
         // Return cached domains immediately; refresh live in background
-        Future.microtask(() => _fetchAndPersist(connections));
+        Future.microtask(() async {
+          final updated = await _fetchAndPersist(connections);
+          state = AsyncData(updated);
+        });
         return DomainsState(results: initialResults);
       }
     }
@@ -127,10 +131,11 @@ class DomainsNotifier extends AsyncNotifier<DomainsState> {
     );
 
     final db = ref.read(dbProvider);
+    final cached = await db.allRegisteredDomains();
+    final effectiveResults = <ConnectionDomainsResult>[];
     for (final res in results) {
       if (!res.hasError) {
-        for (final domain in res.domains) {
-          await db.upsertRegisteredDomain(
+        final entries = res.domains.map((domain) =>
             RegisteredDomainsCompanion.insert(
               domain: domain.domain,
               connectionId: domain.connectionId,
@@ -142,13 +147,23 @@ class DomainsNotifier extends AsyncNotifier<DomainsState> {
               privacy: Value(domain.privacy),
               nameServers: jsonEncode(domain.nameServers),
               fetchedAt: domain.fetchedAt,
-            ),
-          );
-        }
+            )).toList();
+        await db.replaceRegisteredDomainsForConnection(res.connection.id, entries);
+        effectiveResults.add(res);
+      } else {
+        effectiveResults.add(ConnectionDomainsResult(
+          connection: res.connection,
+          domains: cached.where((row) => row.connectionId == res.connection.id)
+              .map(_rowToDomain).toList(),
+          error: res.error,
+        ));
       }
     }
 
-    return DomainsState(results: results);
+    if (results.any((result) => !result.hasError)) {
+      ref.invalidate(sitesProvider);
+    }
+    return DomainsState(results: effectiveResults);
   }
 
   Future<ConnectionDomainsResult> _fetchConnection(Connection c) async {

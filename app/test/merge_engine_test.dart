@@ -7,8 +7,18 @@ import 'package:hivehub/models/site.dart';
 import 'package:hivehub/models/site_alert.dart';
 import 'package:hivehub/providers/registrar/registrar_status_normalizer.dart';
 import 'package:hivehub/shared/domain_utils.dart';
+import 'package:hivehub/state/sites_notifier.dart';
 
 void main() {
+  test('matches a registrar against any host domain and selects later expiry', () {
+    RegisteredDomain domain(String connection, int year) => RegisteredDomain(
+      domain: 'EXAMPLE.COM', connectionId: connection, registrar: RegistrarId.porkbun,
+      status: DomainStatus.active, expiresAt: DateTime.utc(year), fetchedAt: DateTime.utc(2026));
+    final result = matchRegistration(['site.pages.dev', 'www.example.com'],
+      [domain('old', 2027), domain('new', 2028)]);
+    expect(result?.connectionId, 'new');
+    expect(matchRegistration(['other.example'], [domain('old', 2027)]), isNull);
+  });
   group('Site Merge Engine (§6.1)', () {
     test('Host + registrar match -> one Site, registration attached', () {
       const project = Project(

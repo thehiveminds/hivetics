@@ -7,5 +7,8 @@ abstract class AnalyticsProvider {
   AnalyticsProviderId get id;
   String get displayName;
 
-  Future<Result<ValidatedAccount>> validate(Credential credential);
+  Future<Result<ValidatedAccount>> validate(
+    Credential credential, {
+    String? target,
+  });
 }

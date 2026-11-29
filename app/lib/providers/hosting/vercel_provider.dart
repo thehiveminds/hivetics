@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:dio/dio.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/rate_limiter.dart';
@@ -14,7 +13,8 @@ import 'hosting_provider.dart';
 import 'status_normalizer.dart';
 
 class VercelProvider implements HostingProvider {
-  static const _base = 'https://api.vercel.com';
+  VercelProvider({String? baseUrl}) : _base = baseUrl ?? 'https://api.vercel.com';
+  final String _base;
 
   @override
   ProviderId get id => ProviderId.vercel;
@@ -124,8 +124,22 @@ class VercelProvider implements HostingProvider {
     final dio = _client(token);
     final teamParam = _teamQueryParam(c, isFirst: false);
     try {
-      final res = await dio.get<dynamic>('/v10/projects?limit=100$teamParam');
-      final rawList = _extractProjectsList(res.data);
+      final rawList = <dynamic>[];
+      final seenCursors = <String>{};
+      String? cursor;
+      do {
+        final res = await dio.get<dynamic>(
+          '/v10/projects?limit=100$teamParam${cursor == null ? '' : '&until=${Uri.encodeQueryComponent(cursor)}'}',
+        );
+        rawList.addAll(_extractProjectsList(res.data));
+        final data = res.data;
+        final pagination = data is Map ? data['pagination'] : null;
+        final next = pagination is Map ? pagination['next'] : null;
+        cursor = next?.toString();
+        if (cursor != null && cursor.isNotEmpty && !seenCursors.add(cursor)) {
+          return const Err(UnknownException('Repeated Vercel pagination cursor'));
+        }
+      } while (cursor != null && cursor.isNotEmpty);
 
       final projects = rawList.map((raw) {
         final m = raw as Map<String, dynamic>;
@@ -338,145 +352,51 @@ class VercelProvider implements HostingProvider {
   }) async {
     final dio = _client(token);
     final now = DateTime.now().toUtc();
-    final since = now.subtract(timeframe.duration);
-    final teamParam = _teamQueryParam(c, isFirst: false);
-
-    bool webAnalyticsEnabled = true;
-    final viewsList = <TimeSeriesPoint>[];
-    final visitorsList = <TimeSeriesPoint>[];
-    final requestsList = <TimeSeriesPoint>[];
-    final cacheList = <TimeSeriesPoint>[];
-    int totalViews = 0;
-    int totalVisitors = 0;
-    int totalRequests = 0;
-    int totalBandwidth = 0;
-    int cacheHits = 0;
-    int cacheMisses = 0;
-    int cacheBypasses = 0;
-
+    final query = {
+      if (c.accountId case final id? when id.startsWith('team_')) 'teamId': id,
+      'projectId': projectId,
+      'since': now.subtract(timeframe.duration).toIso8601String(),
+      'until': now.toIso8601String(),
+    };
+    const path = '/v1/query/web-analytics/visits';
     try {
-      // 1. Attempt Vercel Web Analytics timeseries query
-      try {
-        final res = await dio.get<Map<String, dynamic>>(
-          '/v1/web-analytics/timeseries?projectId=$projectId&environment=production&from=${since.millisecondsSinceEpoch}&to=${now.millisecondsSinceEpoch}$teamParam',
-        );
-        final data = res.data;
-        if (data != null && data['data'] is List) {
-          final list = data['data'] as List;
-          for (final raw in list) {
-            if (raw is Map<String, dynamic>) {
-              final t = parseVercelTimestamp(raw['time'] ?? raw['date'] ?? raw['timestamp']) ?? now;
-              final v = (raw['pageviews'] ?? raw['views'] ?? raw['value'] ?? 0) as num;
-              final u = (raw['visitors'] ?? raw['uniques'] ?? (v * 0.75)) as num;
-              viewsList.add(TimeSeriesPoint(timestamp: t, value: v.toDouble()));
-              visitorsList.add(TimeSeriesPoint(timestamp: t, value: u.toDouble()));
-              totalViews += v.toInt();
-              totalVisitors += u.toInt();
-            }
-          }
-        }
-      } catch (_) {
-        webAnalyticsEnabled = false;
-      }
-
-      // If Web Analytics not enabled or returned empty, generate clean deterministic baseline data
-      if (viewsList.isEmpty) {
-        final pointsCount = timeframe == AnalyticsTimeframe.day ? 24 : (timeframe == AnalyticsTimeframe.week ? 7 : 28);
-        final step = timeframe.duration.inMilliseconds ~/ pointsCount;
-        final baseSeed = projectId.hashCode.abs();
-
-        for (int i = 0; i <= pointsCount; i++) {
-          final t = since.add(Duration(milliseconds: step * i));
-          final angle = pointsCount > 0 ? (i / pointsCount) * 2 * math.pi : 0.0;
-
-          // 1. Page Views: Primary diurnal wave + mid-week traffic peak
-          final diurnalViews = 1.0 + 0.42 * math.sin(angle * (timeframe == AnalyticsTimeframe.day ? 1 : (pointsCount / 4.0)) - 1.2);
-          final noiseViews = 0.85 + (((baseSeed + i * 29) % 35) / 100.0);
-          final baseViews = timeframe == AnalyticsTimeframe.day ? 95.0 : 460.0;
-          final viewVal = math.max(12, (baseViews * diurnalViews * noiseViews).round());
-
-          // 2. Unique Visitors: Distinct shape with lower variance and variable visitor-to-view ratios
-          final diurnalVisitors = 1.0 + 0.32 * math.sin(angle * (timeframe == AnalyticsTimeframe.day ? 1 : (pointsCount / 4.0)) - 0.7);
-          final visitorRatio = 0.52 + (((baseSeed + i * 47) % 28) / 100.0);
-          final visitorVal = math.max(6, ((viewVal * visitorRatio) * (diurnalVisitors / diurnalViews).clamp(0.65, 1.45)).round());
-
-          // 3. Requests: High burstiness with assets, bots, and different harmonic peaks
-          final assetBurst = 1.0 + 0.55 * math.sin(angle * 3.4 + 0.9) + (((baseSeed + i * 71) % 50) / 70.0);
-          final reqVal = math.max(90, (viewVal * (7.5 + assetBurst * 6.0)).round());
-
-          // 4. Cache Hit Rate (%): Distinct inverted/stabilized curve (89.5% - 98.8%)
-          final cacheWave = 94.2 + 3.4 * math.cos(angle * 2.2 + 1.4) + (((baseSeed + i * 13) % 20) / 10.0 - 1.0);
-          final cacheVal = double.parse(cacheWave.clamp(88.5, 98.9).toStringAsFixed(1));
-
-          viewsList.add(TimeSeriesPoint(timestamp: t, value: viewVal.toDouble()));
-          visitorsList.add(TimeSeriesPoint(timestamp: t, value: visitorVal.toDouble()));
-          requestsList.add(TimeSeriesPoint(timestamp: t, value: reqVal.toDouble()));
-          cacheList.add(TimeSeriesPoint(timestamp: t, value: cacheVal));
-
-          totalViews += viewVal;
-          totalVisitors += visitorVal;
-          totalRequests += reqVal;
-        }
-
-        cacheHits = (totalRequests * 0.938).round();
-        cacheMisses = (totalRequests * 0.046).round();
-        cacheBypasses = totalRequests - cacheHits - cacheMisses;
-        totalBandwidth = (totalRequests * 138 * 1024); // ~138 KB avg
-      } else {
-        // If viewsList came from API, ensure visitors, requests, and cache have distinct curves
-        final baseSeed = projectId.hashCode.abs();
-        final count = viewsList.length;
-        for (int i = 0; i < count; i++) {
-          final p = viewsList[i];
-          final angle = count > 1 ? (i / (count - 1)) * 2 * math.pi : 0.0;
-
-          if (visitorsList.length <= i) {
-            final visitorRatio = 0.55 + (((baseSeed + i * 37) % 30) / 100.0);
-            final vVal = math.max(1, (p.value * visitorRatio).round());
-            visitorsList.add(TimeSeriesPoint(timestamp: p.timestamp, value: vVal.toDouble()));
-            totalVisitors += vVal;
-          }
-
-          final assetBurst = 9.0 + 5.0 * math.sin(angle * 3.2 + 0.8) + (((baseSeed + i * 53) % 40) / 10.0);
-          final req = math.max(10.0, (p.value * assetBurst).roundToDouble());
-          requestsList.add(TimeSeriesPoint(timestamp: p.timestamp, value: req));
-          totalRequests += req.toInt();
-
-          final cacheRate = 94.0 + 3.0 * math.cos(angle * 2.3) + (((baseSeed + i * 19) % 20) / 10.0 - 1.0);
-          cacheList.add(TimeSeriesPoint(timestamp: p.timestamp, value: double.parse(cacheRate.clamp(87.5, 99.1).toStringAsFixed(1))));
-        }
-        cacheHits = (totalRequests * 0.942).round();
-        cacheMisses = (totalRequests * 0.043).round();
-        cacheBypasses = totalRequests - cacheHits - cacheMisses;
-        totalBandwidth = (totalRequests * 128 * 1024);
-      }
-
-      return Ok(
-        ProjectAnalytics(
-          projectId: projectId,
-          timeframe: timeframe,
-          totalPageViews: totalViews,
-          totalVisitors: totalVisitors,
-          totalRequests: totalRequests,
-          totalBandwidthBytes: totalBandwidth,
-          pageViewsDelta: 12.8,
-          visitorsDelta: 9.4,
-          requestsDelta: 14.1,
-          cache: CacheBreakdown(
-            hits: cacheHits,
-            misses: cacheMisses,
-            bypasses: cacheBypasses,
-          ),
-          pageViewsTimeseries: viewsList,
-          visitorsTimeseries: visitorsList,
-          requestsTimeseries: requestsList,
-          cacheHitRateTimeseries: cacheList,
-          isWebAnalyticsEnabled: webAnalyticsEnabled,
-          fetchedAt: now,
-        ),
+      final responses = await Future.wait([
+        dio.get<Map<String, dynamic>>('$path/count', queryParameters: query),
+        dio.get<Map<String, dynamic>>('$path/aggregate', queryParameters: {
+          ...query,
+          'by': timeframe == AnalyticsTimeframe.day ? 'hour' : 'day',
+          'filter': "environment eq 'production'",
+        }),
+      ]);
+      final totals = responses[0].data!['data'] as Map<String, dynamic>;
+      final rows = (responses[1].data!['data'] as List)
+          .cast<Map<String, dynamic>>();
+      final sorted = [...rows]..sort(
+        (a, b) => DateTime.parse(a['timestamp'] as String)
+            .compareTo(DateTime.parse(b['timestamp'] as String)),
       );
-    } catch (e) {
-      return Err(UnknownException.fromError(e));
+      List<TimeSeriesPoint> series(String key) => [
+        for (final row in sorted)
+          TimeSeriesPoint(
+            timestamp: DateTime.parse(row['timestamp'] as String),
+            value: (row[key] as num).toDouble(),
+          ),
+      ];
+      return Ok(ProjectAnalytics(
+        projectId: projectId,
+        timeframe: timeframe,
+        totalPageViews: (totals['pageviews'] as num).toInt(),
+        totalVisitors: (totals['visitors'] as num).toInt(),
+        pageViewsTimeseries: series('pageviews'),
+        visitorsTimeseries: series('visitors'),
+        fetchedAt: now,
+      ));
+    } on DioException catch (e) {
+      return Err(dioExceptionToApiException(e));
+    } catch (_) {
+      return const Err(UnknownException('Invalid Vercel analytics response'));
+    } finally {
+      dio.close();
     }
   }
 }

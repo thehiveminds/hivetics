@@ -1,0 +1,16 @@
+Hivetics Privacy Policy
+Effective November 28, 2026
+
+Hivetics is a dashboard from TheHiveMinds. The app uses the connections you add to display hosting projects, deployments, domains, DNS records, website analytics, and search performance.
+
+Hivetics stores API credentials locally using Android Keystore-backed encrypted storage. It sends a credential to the provider you selected to authorize that provider's requests. When you authorize Google, Google processes account selection and consent. Hivetics uses the granted access to display Search Console or Analytics information you request. For connections with write access, the app sends sitemap changes when you request them.
+
+The app stores connection names and account identifiers, cached hosting and domain data, and preferences in its local Android app storage. Cached deployment details can include commit messages and author names. Removing a connection deletes its locally stored credential and associated cache. Clearing Hivetics app storage removes local app data. You can revoke API tokens or Google consent through the provider.
+
+Provider API requests are sent directly from your device. Public DNS lookups send queried domain names to Cloudflare. Google Fonts may serve fonts to the app and receive standard request information such as your IP address. If you open an external link, the destination's privacy policy applies.
+
+The app uses connected account data to show your dashboard and perform the provider actions you request. TheHiveMinds does not receive your connected account data through a Hivetics server, sell it, or use it for advertising.
+
+Hivetics' use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements. See https://developers.google.com/terms/api-services-user-data-policy.
+
+For privacy questions, contact TheHiveMinds through https://thehiveminds.in.

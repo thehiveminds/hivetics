@@ -32,7 +32,9 @@ enum ProviderRateLimit {
   gandi(maxRequests: 60, windowSeconds: 60),
 
   /// Dynadot API
-  dynadot(maxRequests: 60, windowSeconds: 60);
+  dynadot(maxRequests: 60, windowSeconds: 60),
+
+  analytics(maxRequests: 60, windowSeconds: 60);
 
   const ProviderRateLimit({
     required this.maxRequests,

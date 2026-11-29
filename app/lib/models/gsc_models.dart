@@ -33,6 +33,8 @@ class GscSite {
   final String siteUrl;
   final String permissionLevel;
 
+  bool get isVerified => permissionLevel != 'siteUnverifiedUser';
+
   String get cleanDomain {
     var s = siteUrl;
     if (s.startsWith('sc-domain:')) s = s.substring(10);
@@ -52,6 +54,37 @@ class GscSite {
       permissionLevel: (json['permissionLevel'] as String? ?? 'siteRestrictedUser').trim(),
     );
   }
+}
+
+GscSite? matchGscProperty(Iterable<GscSite> properties, Iterable<String> domains) {
+  final verified = properties.where((site) => site.isVerified);
+  for (final domain in domains) {
+    final target = Uri.tryParse('https://$domain/');
+    if (target == null || target.host.isEmpty) continue;
+    final host = target.host.toLowerCase();
+    final matches = <(GscSite, int)>[];
+    for (final site in verified) {
+      if (site.siteUrl.startsWith('sc-domain:')) {
+        final property = site.cleanDomain.toLowerCase();
+        if (host == property || host.endsWith('.$property')) {
+          matches.add((site, 10000 + property.length));
+        }
+        continue;
+      }
+      final prefix = Uri.tryParse(site.siteUrl);
+      if (prefix == null || prefix.host.toLowerCase() != host ||
+          (prefix.path.isNotEmpty && prefix.path != '/') ||
+          prefix.hasPort || prefix.hasQuery || prefix.hasFragment) {
+        continue;
+      }
+      if (prefix.scheme == 'https' || prefix.scheme == 'http') {
+        matches.add((site, prefix.scheme == 'https' ? 2 : 1));
+      }
+    }
+    matches.sort((a, b) => b.$2.compareTo(a.$2));
+    if (matches.isNotEmpty) return matches.first.$1;
+  }
+  return null;
 }
 
 class GscPerformanceRow {

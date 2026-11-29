@@ -36,10 +36,7 @@ final projectAnalyticsProvider =
         args.projectId,
         timeframe: args.timeframe,
       );
-      return res.when(
-        ok: (data) => data,
-        err: (_) => null,
-      );
+      return res.valueOrThrow;
     }
 
     return null;

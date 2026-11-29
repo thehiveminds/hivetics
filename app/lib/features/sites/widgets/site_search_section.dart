@@ -27,17 +27,44 @@ class SiteSearchSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hh = context.hh;
-    final gscConnections = ref.watch(gscConnectionsProvider).valueOrNull ?? const [];
+    final connections = ref.watch(gscConnectionsProvider);
+    if (connections.isLoading) return const SizedBox.shrink();
+    final gscConnections = connections.valueOrNull ?? const [];
 
     if (gscConnections.isEmpty) {
       return _buildConnectBanner(context, hh);
     }
 
-    final connection = gscConnections.first;
     final domain = site.domain;
-    final siteUrlCandidate = site.gscSiteUrl ??
-        (domain != null ? 'sc-domain:$domain' : null);
+    var loading = false;
+    Object? fetchError;
+    for (final connection in gscConnections) {
+      final properties = ref.watch(gscSitesProvider(connection.id));
+      loading |= properties.isLoading;
+      fetchError ??= properties.error;
+      final sites = properties.valueOrNull ?? const [];
+      final property = sites.where((item) => item.siteUrl == site.gscSiteUrl)
+          .firstOrNull ?? matchGscProperty(sites, {
+        if (domain != null) domain,
+        ...?site.hostProject?.domains,
+      });
+      if (property != null) {
+        return _buildReport(context, hh, connection.id, property.siteUrl);
+      }
+    }
+    if (loading) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: HHSpacing.screenPadding),
+      child: Text(
+        fetchError == null
+            ? 'No Search Console property matches this site'
+            : 'Could not load Search Console properties',
+        style: hh.footnote(),
+      ),
+    );
+  }
 
+  Widget _buildReport(BuildContext context, HHTokens hh, String connectionId, String siteUrl) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -58,8 +85,8 @@ class SiteSearchSection extends ConsumerWidget {
                   Navigator.of(context).push(
                     CupertinoPageRoute<void>(
                       builder: (_) => GscPerformanceScreen(
-                        connectionId: connection.id,
-                        initialSiteUrl: siteUrlCandidate,
+                        connectionId: connectionId,
+                        initialSiteUrl: siteUrl,
                       ),
                     ),
                   );
@@ -92,9 +119,8 @@ class SiteSearchSection extends ConsumerWidget {
             horizontal: HHSpacing.screenPadding,
           ),
           child: _SearchSummaryCard(
-            connectionId: connection.id,
-            siteUrl: siteUrlCandidate,
-            domain: domain ?? site.displayName,
+            connectionId: connectionId,
+            siteUrl: siteUrl,
           ),
         ),
       ],
@@ -155,17 +181,15 @@ class _SearchSummaryCard extends ConsumerWidget {
   const _SearchSummaryCard({
     required this.connectionId,
     required this.siteUrl,
-    required this.domain,
   });
 
   final String connectionId;
-  final String? siteUrl;
-  final String domain;
+  final String siteUrl;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hh = context.hh;
-    final effectiveSiteUrl = siteUrl ?? 'sc-domain:$domain';
+    final effectiveSiteUrl = siteUrl;
 
     final reportAsync = ref.watch(
       gscPerformanceProvider((

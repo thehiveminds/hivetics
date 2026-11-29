@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/network/api_exception.dart';
 import '../core/storage/db.dart';
+import '../core/storage/hosting_cache.dart';
 import '../core/storage/secure_store.dart';
 import '../models/connection.dart';
 import '../models/credential.dart';
@@ -46,6 +47,24 @@ class SitesState {
         });
 
   bool get anyError => results.any((r) => r.hasError);
+}
+
+RegisteredDomain? matchRegistration(
+  List<String> projectDomains,
+  List<RegisteredDomain> registrarDomains,
+) {
+  for (final name in projectDomains.map(normalizeDomain)) {
+    if (name.isEmpty) continue;
+    final matches = registrarDomains.where((domain) => normalizeDomain(domain.domain) == name).toList();
+    if (matches.isEmpty) continue;
+    matches.sort((a, b) {
+      final aExp = a.expiresAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bExp = b.expiresAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bExp.compareTo(aExp);
+    });
+    return matches.first;
+  }
+  return null;
 }
 
 class SitesNotifier extends AsyncNotifier<SitesState> {
@@ -99,32 +118,16 @@ class SitesNotifier extends AsyncNotifier<SitesState> {
     }
 
     final provider = providerFor(host.provider);
-    final projectsResult = await provider.listProjects(c, credential.token);
+    final projectsResult = await HostingCache(ref.read(dbProvider)).projects(
+      provider, c, credential.token,
+    );
 
     return projectsResult.when(
       ok: (projects) {
         final sites = projects.map((project) {
-          final domain = project.primaryDomain;
+          final matchedDomain = matchRegistration(project.domains, registrarDomains);
+          final domain = matchedDomain?.domain ?? project.primaryDomain;
           final siteId = domain ?? 'host:${project.id}';
-
-          // Join with registrar domain on normalizeDomain (§6.1)
-          RegisteredDomain? matchedDomain;
-          if (domain != null && domain.isNotEmpty) {
-            final normalized = normalizeDomain(domain);
-            final matches = registrarDomains
-                .where((rd) => rd.domain == normalized)
-                .toList();
-
-            if (matches.isNotEmpty) {
-              // Same domain at two registrars: pick the one with later expiresAt (§6.1)
-              matches.sort((a, b) {
-                final aExp = a.expiresAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-                final bExp = b.expiresAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-                return bExp.compareTo(aExp);
-              });
-              matchedDomain = matches.first;
-            }
-          }
 
           final alerts = <SiteAlert>[];
           if (c.isUnauthorized) {

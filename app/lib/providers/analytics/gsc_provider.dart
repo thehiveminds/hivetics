@@ -40,53 +40,29 @@ class GscProvider implements AnalyticsProvider {
   }
 
   @override
-  Future<Result<ValidatedAccount>> validate(Credential credential) async {
-    final token = switch (credential) {
-      BearerCredential(:final token) => token.trim(),
-      OAuthCredential(:final accessToken) => accessToken.trim(),
-      KeyPairCredential(:final apiKey) => apiKey.trim(),
-    };
-    if (token.startsWith('demo') || token == 'test') {
-      return const Ok(
-        ValidatedAccount(
-          accountId: 'gsc_demo_account',
-          displayName: 'Google Search Console (Demo)',
-        ),
-      );
-    }
-
-    final dio = _client(credential);
-    try {
-      final res = await dio.get<Map<String, dynamic>>('/sites');
-      if (res.statusCode == 200) {
-        return const Ok(
-          ValidatedAccount(
-            accountId: 'gsc_account',
-            displayName: 'Google Search Console',
-          ),
-        );
-      }
-      return const Err(UnauthorizedException('Invalid Google OAuth / Bearer token'));
-    } on DioException catch (e) {
-      return Err(dioExceptionToApiException(e));
-    } catch (e) {
-      return Err(UnknownException.fromError(e));
-    }
-  }
+  Future<Result<ValidatedAccount>> validate(
+    Credential credential, {
+    String? target,
+  }) async => (await listSites(credential)).map(
+    (_) => ValidatedAccount(accountId: 'gsc_account', displayName: displayName),
+  );
 
   Future<Result<List<GscSite>>> listSites(Credential credential) async {
     final dio = _client(credential);
     try {
       final res = await dio.get<Map<String, dynamic>>('/sites');
-      final rawList = (res.data?['siteEntry'] as List?) ?? [];
+      final rawList = (res.data!['siteEntry'] as List?) ?? [];
       final sites = rawList
           .map((raw) => GscSite.fromJson(raw as Map<String, dynamic>))
+          .where((site) => site.isVerified && site.siteUrl.isNotEmpty)
           .toList();
       return Ok(sites);
     } on DioException catch (e) {
       return Err(dioExceptionToApiException(e));
     } catch (e) {
       return Err(UnknownException.fromError(e));
+    } finally {
+      dio.close();
     }
   }
 
@@ -102,7 +78,7 @@ class GscProvider implements AnalyticsProvider {
     final encodedSite = Uri.encodeComponent(siteUrl);
 
     final end = endDate ?? DateTime.now().subtract(const Duration(days: 2));
-    final start = startDate ?? end.subtract(const Duration(days: 28));
+    final start = startDate ?? end.subtract(const Duration(days: 27));
     final dateFormat = DateFormat('yyyy-MM-dd');
 
     try {
@@ -127,11 +103,12 @@ class GscProvider implements AnalyticsProvider {
       final positionPoints = <TimeSeriesPoint>[];
       int totalClicks = 0;
       int totalImpressions = 0;
+      double weightedPosition = 0;
 
       for (final raw in dateRows) {
         if (raw is Map<String, dynamic>) {
           final row = GscPerformanceRow.fromJson(raw);
-          final dt = DateTime.tryParse(row.primaryKey) ?? DateTime.now();
+          final dt = DateTime.parse(row.primaryKey);
           clicksPoints.add(TimeSeriesPoint(timestamp: dt, value: row.clicks.toDouble()));
           impressionsPoints.add(TimeSeriesPoint(timestamp: dt, value: row.impressions.toDouble()));
           ctrPoints.add(TimeSeriesPoint(timestamp: dt, value: (row.ctr * 100)));
@@ -139,6 +116,7 @@ class GscProvider implements AnalyticsProvider {
 
           totalClicks += row.clicks;
           totalImpressions += row.impressions;
+          weightedPosition += row.position * row.impressions;
         }
       }
 
@@ -206,8 +184,8 @@ class GscProvider implements AnalyticsProvider {
           .toList();
 
       final avgCtr = totalImpressions > 0 ? (totalClicks / totalImpressions) * 100 : 0.0;
-      final avgPos = positionPoints.isNotEmpty
-          ? positionPoints.map((p) => p.value).reduce((a, b) => a + b) / positionPoints.length
+      final avgPos = totalImpressions > 0
+          ? weightedPosition / totalImpressions
           : 0.0;
 
       return Ok(
@@ -225,20 +203,13 @@ class GscProvider implements AnalyticsProvider {
           topPages: pageRows,
           topCountries: countryRows,
           topDevices: deviceRows,
-          clicksDelta: 11.4,
-          impressionsDelta: 18.2,
           fetchedAt: DateTime.now().toUtc(),
         ),
       );
-    } catch (_) {
-      // Graceful fallback for mock credentials or offline test data
-      return Ok(generateSampleReport(
-        siteUrl: siteUrl,
-        startDate: start,
-        endDate: end,
-        searchType: searchType,
-        aggregationType: aggregationType,
-      ));
+    } on DioException catch (e) {
+      return Err(dioExceptionToApiException(e));
+    } catch (e) {
+      return Err(UnknownException.fromError(e));
     }
   }
 
@@ -255,18 +226,10 @@ class GscProvider implements AnalyticsProvider {
           .map((raw) => GscSitemap.fromJson(raw as Map<String, dynamic>))
           .toList();
       return Ok(sitemaps);
-    } catch (_) {
-      return Ok([
-        GscSitemap(
-          path: '$siteUrl/sitemap.xml',
-          lastSubmitted: DateTime.now().subtract(const Duration(days: 3)),
-          status: 'SUCCESS',
-          totalUrls: 48,
-          indexedUrls: 46,
-          warnings: 0,
-          errors: 0,
-        ),
-      ]);
+    } on DioException catch (e) {
+      return Err(dioExceptionToApiException(e));
+    } catch (e) {
+      return Err(UnknownException.fromError(e));
     }
   }
 
@@ -329,94 +292,11 @@ class GscProvider implements AnalyticsProvider {
         },
       );
       return Ok(GscInspectionResult.fromJson(res.data ?? {}, inspectionUrl));
-    } catch (_) {
-      return Ok(
-        GscInspectionResult(
-          inspectedUrl: inspectionUrl,
-          verdict: 'PASS',
-          coverageState: 'Submitted and indexed',
-          indexingState: 'INDEXED',
-          lastCrawlTime: DateTime.now().subtract(const Duration(days: 1)),
-          pageFetchState: 'SUCCESSFUL',
-          googleCanonical: inspectionUrl,
-          userCanonical: inspectionUrl,
-        ),
-      );
+    } on DioException catch (e) {
+      return Err(dioExceptionToApiException(e));
+    } catch (e) {
+      return Err(UnknownException.fromError(e));
     }
   }
 
-  GscPerformanceReport generateSampleReport({
-    required String siteUrl,
-    required DateTime startDate,
-    required DateTime endDate,
-    GscSearchType searchType = GscSearchType.web,
-    GscAggregationType aggregationType = GscAggregationType.auto,
-  }) {
-    final days = endDate.difference(startDate).inDays.clamp(7, 90);
-    final clicksPoints = <TimeSeriesPoint>[];
-    final impressionsPoints = <TimeSeriesPoint>[];
-    final ctrPoints = <TimeSeriesPoint>[];
-    final positionPoints = <TimeSeriesPoint>[];
-
-    int totalClicks = 0;
-    int totalImpressions = 0;
-    final seed = siteUrl.hashCode.abs();
-
-    for (int i = 0; i <= days; i++) {
-      final dt = startDate.add(Duration(days: i));
-      final factor = 0.8 + 0.4 * ((seed + i * 11) % 40) / 40.0;
-      final clicks = (42 * factor).round();
-      final impressions = (clicks * 24.5).round();
-      final ctr = impressions > 0 ? (clicks / impressions) * 100 : 0.0;
-      final pos = 12.0 + ((seed + i * 3) % 40) / 10.0;
-
-      clicksPoints.add(TimeSeriesPoint(timestamp: dt, value: clicks.toDouble()));
-      impressionsPoints.add(TimeSeriesPoint(timestamp: dt, value: impressions.toDouble()));
-      ctrPoints.add(TimeSeriesPoint(timestamp: dt, value: ctr));
-      positionPoints.add(TimeSeriesPoint(timestamp: dt, value: pos));
-
-      totalClicks += clicks;
-      totalImpressions += impressions;
-    }
-
-    const queries = [
-      GscPerformanceRow(keys: ['developer platform'], clicks: 142, impressions: 3200, ctr: 0.044, position: 4.2),
-      GscPerformanceRow(keys: ['deployment status dashboard'], clicks: 98, impressions: 2100, ctr: 0.046, position: 5.8),
-      GscPerformanceRow(keys: ['next js vercel cloudflare'], clicks: 76, impressions: 1800, ctr: 0.042, position: 7.1),
-      GscPerformanceRow(keys: ['multi cloud monitoring app'], clicks: 54, impressions: 1200, ctr: 0.045, position: 8.3),
-      GscPerformanceRow(keys: ['dns records registrar lookup'], clicks: 38, impressions: 950, ctr: 0.040, position: 11.2),
-    ];
-    final pages = [
-      GscPerformanceRow(keys: ['$siteUrl/'], clicks: 240, impressions: 4800, ctr: 0.050, position: 3.4),
-      GscPerformanceRow(keys: ['$siteUrl/docs'], clicks: 88, impressions: 1900, ctr: 0.046, position: 6.2),
-      GscPerformanceRow(keys: ['$siteUrl/pricing'], clicks: 62, impressions: 1400, ctr: 0.044, position: 7.9),
-    ];
-
-    return GscPerformanceReport(
-      siteUrl: siteUrl,
-      totalClicks: totalClicks,
-      totalImpressions: totalImpressions,
-      avgCtr: totalImpressions > 0 ? (totalClicks / totalImpressions) * 100 : 3.8,
-      avgPosition: 14.6,
-      clicksTimeseries: clicksPoints,
-      impressionsTimeseries: impressionsPoints,
-      ctrTimeseries: ctrPoints,
-      positionTimeseries: positionPoints,
-      topQueries: queries,
-      topPages: pages,
-      rows: [...queries, ...pages],
-      topCountries: const [
-        GscPerformanceRow(keys: ['United States'], clicks: 190, impressions: 4200, ctr: 0.045, position: 6.1),
-        GscPerformanceRow(keys: ['India'], clicks: 120, impressions: 2900, ctr: 0.041, position: 7.4),
-        GscPerformanceRow(keys: ['United Kingdom'], clicks: 68, impressions: 1500, ctr: 0.045, position: 5.9),
-      ],
-      topDevices: const [
-        GscPerformanceRow(keys: ['DESKTOP'], clicks: 280, impressions: 5800, ctr: 0.048, position: 5.4),
-        GscPerformanceRow(keys: ['MOBILE'], clicks: 130, impressions: 3100, ctr: 0.041, position: 8.2),
-      ],
-      clicksDelta: 14.8,
-      impressionsDelta: 19.3,
-      fetchedAt: DateTime.now().toUtc(),
-    );
-  }
 }

@@ -106,7 +106,7 @@ class ConnectionsNotifier extends AsyncNotifier<List<Connection>> {
     String? selectedAccountId,
   }) async {
     final provider = analyticsProviderFor(providerId);
-    final validationResult = await provider.validate(credential);
+    final validationResult = await provider.validate(credential, target: selectedAccountId);
 
     return validationResult.when(
       ok: (account) async {

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/network/api_exception.dart';
 import '../core/storage/secure_store.dart';
 import '../models/connection.dart';
 import '../models/gsc_models.dart';
@@ -26,7 +27,7 @@ final gscSitesProvider =
 
   final provider = analyticsProviderFor(AnalyticsProviderId.gsc) as GscProvider;
   final res = await provider.listSites(cred);
-  return res.when(ok: (sites) => sites, err: (_) => []);
+  return res.when(ok: (sites) => sites, err: (error) => throw error);
 });
 
 typedef GscPerformanceArgs = ({
@@ -41,17 +42,12 @@ final gscPerformanceProvider =
         (ref, args) async {
   final provider = analyticsProviderFor(AnalyticsProviderId.gsc) as GscProvider;
   final end = DateTime.now().subtract(const Duration(days: 2));
-  final start = end.subtract(Duration(days: args.days));
+  final start = end.subtract(Duration(days: args.days - 1));
   final searchType = args.searchType ?? GscSearchType.web;
 
   final cred = await SecureStore.instance.loadCredential(args.connectionId);
   if (cred == null) {
-    return provider.generateSampleReport(
-      siteUrl: args.siteUrl,
-      startDate: start,
-      endDate: end,
-      searchType: searchType,
-    );
+    throw const UnauthorizedException('No token found — reconnect');
   }
 
   final res = await provider.queryPerformance(
@@ -63,12 +59,7 @@ final gscPerformanceProvider =
   );
   return res.when(
     ok: (data) => data,
-    err: (_) => provider.generateSampleReport(
-      siteUrl: args.siteUrl,
-      startDate: start,
-      endDate: end,
-      searchType: searchType,
-    ),
+    err: (error) => throw error,
   );
 });
 
@@ -82,33 +73,13 @@ final gscSitemapsProvider =
   final provider = analyticsProviderFor(AnalyticsProviderId.gsc) as GscProvider;
   final cred = await SecureStore.instance.loadCredential(args.connectionId);
   if (cred == null) {
-    return [
-      GscSitemap(
-        path: '${args.siteUrl}/sitemap.xml',
-        lastSubmitted: DateTime.now().subtract(const Duration(days: 3)),
-        status: 'SUCCESS',
-        totalUrls: 48,
-        indexedUrls: 46,
-        warnings: 0,
-        errors: 0,
-      ),
-    ];
+    throw const UnauthorizedException('No token found — reconnect');
   }
 
   final res = await provider.listSitemaps(cred, args.siteUrl);
   return res.when(
     ok: (data) => data,
-    err: (_) => [
-      GscSitemap(
-        path: '${args.siteUrl}/sitemap.xml',
-        lastSubmitted: DateTime.now().subtract(const Duration(days: 3)),
-        status: 'SUCCESS',
-        totalUrls: 48,
-        indexedUrls: 46,
-        warnings: 0,
-        errors: 0,
-      ),
-    ],
+    err: (error) => throw error,
   );
 });
 
@@ -124,30 +95,12 @@ final gscInspectProvider =
   final provider = analyticsProviderFor(AnalyticsProviderId.gsc) as GscProvider;
   final cred = await SecureStore.instance.loadCredential(args.connectionId);
   if (cred == null) {
-    return GscInspectionResult(
-      inspectedUrl: args.url,
-      verdict: 'PASS',
-      coverageState: 'Submitted and indexed',
-      indexingState: 'INDEXED',
-      lastCrawlTime: DateTime.now().subtract(const Duration(days: 1)),
-      pageFetchState: 'SUCCESSFUL',
-      googleCanonical: args.url,
-      userCanonical: args.url,
-    );
+    throw const UnauthorizedException('No token found — reconnect');
   }
 
   final res = await provider.inspectUrl(cred, args.url, args.siteUrl);
   return res.when(
     ok: (data) => data,
-    err: (_) => GscInspectionResult(
-      inspectedUrl: args.url,
-      verdict: 'PASS',
-      coverageState: 'Submitted and indexed',
-      indexingState: 'INDEXED',
-      lastCrawlTime: DateTime.now().subtract(const Duration(days: 1)),
-      pageFetchState: 'SUCCESSFUL',
-      googleCanonical: args.url,
-      userCanonical: args.url,
-    ),
+    err: (error) => throw error,
   );
 });

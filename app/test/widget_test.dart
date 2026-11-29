@@ -5,6 +5,8 @@ import 'package:hivehub/widgets/bottom_tab_bar.dart';
 
 void main() {
   testWidgets('HiveHubApp smoke test renders navigation and tabs', (WidgetTester tester) async {
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
     await tester.pumpWidget(
       const ProviderScope(
         child: HiveHubApp(),
@@ -20,5 +22,6 @@ void main() {
     expect(find.text('Deploys'), findsWidgets);
     expect(find.text('Domains'), findsWidgets);
     expect(find.text('Settings'), findsWidgets);
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
   });
 }

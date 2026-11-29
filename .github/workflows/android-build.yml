@@ -91,8 +91,12 @@ jobs:
             -storetype JKS -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" \
             | sha256sum | cut -d ' ' -f 1)"
           report="$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-arm64-v8a-release.apk)"
-          if ! grep -Fxq "Signer #1 certificate SHA-256 digest: $expected_sha256" <<< "$report"; then
+          actual_sha256="$(awk -F': ' '/^Signer #1 certificate SHA-256 digest: / { print tolower($2); exit }' <<< "$report" | tr -d '\r')"
+          if [[ -z "$actual_sha256" || "$actual_sha256" != "${expected_sha256,,}" ]]; then
             echo 'The APK signer does not match the configured release certificate.' >&2
+            echo "Expected SHA-256: $expected_sha256" >&2
+            echo 'apksigner report:' >&2
+            printf '%s\n' "$report" >&2
             exit 1
           fi
 

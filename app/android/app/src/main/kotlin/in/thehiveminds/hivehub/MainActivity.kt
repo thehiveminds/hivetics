@@ -92,7 +92,8 @@ class MainActivity : FlutterActivity() {
 
     private fun finishGoogle(authorization: AuthorizationResult) {
         val token = authorization.accessToken
-        if (token.isNullOrBlank() || requestedScope !in authorization.grantedScopes) {
+        val requiredScope = requestedScope?.scopeUri
+        if (token.isNullOrBlank() || requiredScope == null || requiredScope !in authorization.grantedScopes) {
             failGoogle("scope", "Google permission was not granted")
             return
         }
